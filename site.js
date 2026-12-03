@@ -12,12 +12,13 @@ const VERDICT = { "improves the best known value": ["improves", "below best know
 const tight = r => r.factor ? "factor " + r.factor : "tau " + r.tau.toFixed(2);
 const verdict = r => { const v = VERDICT[r.verdict]; if (!v) return ["", r.ref_failed ? "no OptalCP solution" : "–"];
   return r.ref ? [v[0], { improves: "below OptalCP", equals: "equal to OptalCP", above: "above OptalCP" }[v[0]]] : v; };
-const PROBLEM = (p => p === "fjsp" || p === "fjsps" || p === "dd" ? p : "jsp")(new URLSearchParams(location.search).get("p"));
+const PROBLEM = (p => p === "fjsp" || p === "fjsps" || p === "dd" || p === "swc" ? p : "jsp")(new URLSearchParams(location.search).get("p"));
+const SWC = PROBLEM === "swc";  // (the work centre set: several objectives per instance, and fronts)
 const SETUPS = PROBLEM === "fjsps";  // (flexible job shop with sequence-dependent setup times: its own tab and data)
 const DUE = PROBLEM === "dd";  // (job shop with due dates, total weighted tardiness: its own tab and data)
 const ONE = PROBLEM === "fjsp" || PROBLEM === "fjsps";  // (.fjs instances: machines numbered from 1)
-const INDEX = { jsp: "index", fjsp: "fjsp_index", fjsps: "fjsps_index", dd: "dd_index" }[PROBLEM];
-const DATA = { jsp: "", fjsp: "fjsp/", fjsps: "fjsps/", dd: "dd/" }[PROBLEM];
+const INDEX = { jsp: "index", fjsp: "fjsp_index", fjsps: "fjsps_index", dd: "dd_index", swc: "swc_index" }[PROBLEM];
+const DATA = { jsp: "", fjsp: "fjsp/", fjsps: "fjsps/", dd: "dd/", swc: "swc/" }[PROBLEM];
 const LEAD = {
   jsp: `For every instance, the best schedule our GPU solvers have found. Each one is checked independently against
   ScheduleOpt's instance file (job order, machine capacity, makespan recomputed from the machine sequences) and compared with
@@ -46,7 +47,14 @@ const LEAD = {
   compared with a run of OptalCP on the same instance at equal time. The literature's instances (Lawrence's, first
   below) are compared with the best known values. Click an instance for its Gantt chart. An
   instance is its base file plus its due dates and weights (JSON); schedules download as JSON with the start time of
-  every operation, job by job. The flexible job shop instances of the set have no schedules yet.` };
+  every operation, job by job. The flexible job shop instances of the set have no schedules yet.`,
+  swc: `Instances in the shape of a make-to-order shop: jobs visit a few work centres, an operation can run on
+  several machines of its centre, machines need a changeover between product families, and jobs have release dates,
+  due dates and priorities. Below, per objective, the schedule our GPU solver found for instance 1 of every size,
+  and the Pareto fronts of tardiness against setup time. Each schedule is checked independently against the instance
+  file (machine options, release dates, job order, machine capacity including changeovers) and its objective is
+  recomputed. There are no literature values; the schedules are compared with a run of OptalCP on the same model at
+  the same time. Click an instance for its Gantt chart.` };
 
 // ---------------------------------------------------------------- index page
 // (v: the build stamp, appended to every data URL: GitHub Pages lets browsers cache files for 10 minutes, and old data
@@ -57,14 +65,18 @@ async function siteIndex(v) {
   document.getElementById("h1").textContent = { jsp: "schweminOPT best job shop schedules",
     fjsp: "schweminOPT best flexible job shop schedules",
     fjsps: "schweminOPT best flexible job shop schedules with setup times",
-    dd: "schweminOPT best job shop schedules with due dates" }[PROBLEM];
+    dd: "schweminOPT best job shop schedules with due dates",
+    swc: "schweminOPT schedules for the work centre set" }[PROBLEM];
   document.getElementById("lead").textContent = LEAD[PROBLEM].replace(/\s+/g, " ");
   const data = await (await fetch(`data/${INDEX}.json?v=${v}`)).json();
   const rows = data.rows;
   const lit = rows.filter(r => !r.ref && r.ub != null), own = rows.filter(r => !(!r.ref && r.ub != null));
   const cnt = k => lit.filter(r => VERDICT[r.verdict] && VERDICT[r.verdict][0] === k).length;
   const vs = k => rows.filter(r => verdict(r)[0] === k).length;
-  document.getElementById("tiles").innerHTML = (SETUPS || DUE
+  document.getElementById("tiles").innerHTML = (SWC
+    ? [["instances in the set", data.set.length], ["schedules below", rows.length], ["below OptalCP", vs("improves")],
+       ["equal to OptalCP", vs("equals")], ["above OptalCP", vs("above")], ["Pareto fronts", data.fronts.length]]
+    : SETUPS || DUE
     ? [["instances", rows.length], [DUE ? "below the reference" : "below OptalCP", vs("improves")],
        [DUE ? "equal to the reference" : "equal to OptalCP", vs("equals")],
        [DUE ? "above the reference" : "above OptalCP", vs("above")]]
@@ -84,12 +96,16 @@ async function siteIndex(v) {
                  "Job shop with due dates · Lawrence's instances (literature: Essafi et al. 2008)",
                  "Job shop with due dates · Squares below 100 x 100", "Job shop with due dates · Squares above 100 x 100",
                  "Job shop with due dates · Shapes", "Job shop with due dates · More jobs than machines",
-                 "Job shop with due dates · Wide processing times (1..1000)"];
+                 "Job shop with due dates · Wide processing times (1..1000)",
+                 "Work centre set · Total weighted tardiness", "Work centre set · Weighted number of late jobs",
+                 "Work centre set · Maximum lateness", "Work centre set · Tardiness + 5 × total setup time (weighted sum)",
+                 "Work centre set · Late jobs first, then tardiness (strict order)",
+                 "Work centre set · Larger of tardiness and 8 × total setup time (weighted maximum)"];
   const fams = [...new Set(rows.map(r => r.family))]
     .sort((a, b) => ((ORDER.indexOf(a) + 1) || 99) - ((ORDER.indexOf(b) + 1) || 99) || a.localeCompare(b));
   document.getElementById("foot").insertAdjacentHTML("beforeend", ` Generated ${esc(data.generated)}.`);
   // (two lines per cell, so everything fits without scrolling sideways; a header sorts by its cell's first line)
-  const cols = [["instance", "instance", ""], DUE ? ["objective", "weighted tardiness", "n"] : ["makespan", "makespan", "n"],
+  const cols = [["instance", "instance", ""], SWC ? ["objective", "objective", "n"] : DUE ? ["objective", "weighted tardiness", "n"] : ["makespan", "makespan", "n"],
                 ["gap", "result", ""],
                 ["time_to_best", "time to best", "n"], ["system", "run", ""], ["date", "date", ""]];
   const st = { q: "", ver: "" };
@@ -115,6 +131,14 @@ async function siteIndex(v) {
     const gap = r.gap == null ? "–" : (r.gap > 0 ? "+" : "") + r.gap.toFixed(2) + " %";
     const tt = r.time_exact ? "when the run first reached this value"
                             : "first checkpoint of the run that shows it (the exact time was not recorded)";
+    if (SWC) return `<tr><td><a href="schedule.html?i=${encodeURIComponent(r.key)}&p=swc">${esc(r.instance)}</a><div class="sub">${r.jobs} × ${r.machines} · ${num(r.operations)} ops</div></td>`
+      + `<td class="n">${esc(r.objective_text)}<div class="sub">${r.ref_failed ? "OptalCP: no solution" : r.ub == null ? "no OptalCP run" : `<span title="${esc(r.ref)}">OptalCP</span> ${r.ub_text ? esc(r.ub_text) : num(r.ub)}`}</div></td>`
+      + `<td><span class="chip ${cls}">${label}</span><div class="sub">${r.gap == null ? "" : gap + " · "}${r.late_jobs} of ${r.jobs} jobs late</div></td>`
+      + `<td class="n" title="${tt}">${secs(r.time_to_best, r.time_exact)}<div class="sub">of ${secs(r.run_seconds, true)}</div></td>`
+      + `<td title="${esc(r.system)}&#10;${esc(r.solver)}">${esc(gpuName(r.system))}<div class="sub">${esc(r.solver_short || r.solver)}</div></td>`
+      + `<td>${esc(r.date)}</td>`
+      + `<td class="dl"><a href="${esc(r.solution_url)}" download title="chosen machine option and start time of every operation, job by job">schedule</a>`
+      + `<div class="sub"><a href="${esc(r.instance_url)}" download title="the instance (JSON, see the README)">instance</a></div></td></tr>`;
     if (DUE) return `<tr><td>${name}<div class="sub">${r.jobs} × ${r.machines} · ${tight(r)}</div></td>`
       + `<td class="n">${num(r.objective)}<div class="sub"><span title="${esc(r.ub_source || "")}">${refl}</span> ${num(r.ub)} · LB ${num(r.lb)}</div></td>`
       + `<td><span class="chip ${cls}">${label}</span><div class="sub">${r.gap == null ? "" : gap + " · "}${r.late_jobs} of ${r.jobs} jobs late</div></td>`
@@ -155,7 +179,7 @@ async function siteIndex(v) {
     }
     document.getElementById("count").textContent = `${shown} of ${rows.length}`;
   };
-  if (DUE) siteSdd(v, rows); else if (SETUPS) siteSetups(); else if (F) siteSfjs(v, rows); else siteSjs(v);
+  if (SWC) siteSwc(data); else if (DUE) siteSdd(v, rows); else if (SETUPS) siteSetups(); else if (F) siteSfjs(v, rows); else siteSjs(v);
   document.getElementById("q").addEventListener("input", e => { st.q = e.target.value; fill(); });
   document.getElementById("ver").addEventListener("change", e => { st.ver = e.target.value; fill(); });
   for (const c of cards) c.el.querySelectorAll("th[data-k]").forEach(th => th.addEventListener("click", () => {
@@ -344,6 +368,81 @@ function siteSetups() {
   if (first) first.insertAdjacentHTML("beforebegin", intro); else document.getElementById("sjs").innerHTML = intro;
 }
 
+// ---------------------------------------------------------------- SWC: the work centre set (its own tab)
+// (an introduction above the result tables; below them one card per Pareto front with its points, then the files)
+function frontPlot(f) {
+  const W = 640, H = 300, L = 70, R = 16, T = 14, B = 40;
+  const all = f.points.concat(f.optalcp);
+  const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0]));
+  const y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+  // (an axis is logarithmic where its values span more than a factor of eight: a front's far ends would flatten the rest)
+  const lx = x0 > 0 && x1 / x0 > 8, ly = y0 > 0 && y1 / y0 > 8;
+  const f1 = (v, a, b, lg) => lg ? Math.log(v / a) / Math.log(b / a) : (v - a) / Math.max(1, b - a);
+  const x = t => L + (W - L - R) * f1(t, x0, x1, lx), y = s => H - B - (H - T - B) * f1(s, y0, y1, ly);
+  const ticks = (a, b, lg) => [0, 1, 2, 3, 4].map(i => Math.round(lg ? a * (b / a) ** (i / 4) : a + i * (b - a) / 4));
+  const tick = (a, b) => ticks(a, b, a === x0 && b === x1 ? lx : ly);
+  let g = `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" class="pbox"/>`;
+  for (const t of tick(x0, x1)) g += `<line x1="${x(t)}" y1="${T}" x2="${x(t)}" y2="${H - B}" class="pgrid"/><text x="${x(t)}" y="${H - B + 14}" text-anchor="${t === x1 ? "end" : t === x0 ? "start" : "middle"}">${num(t)}</text>`;
+  for (const s of tick(y0, y1)) g += `<line x1="${L}" y1="${y(s)}" x2="${W - R}" y2="${y(s)}" class="pgrid"/><text x="${L - 6}" y="${y(s) + 4}" text-anchor="end">${num(s)}</text>`;
+  g += `<text x="${(L + W - R) / 2}" y="${H - 6}" text-anchor="middle" class="pax">total weighted tardiness${lx ? " (logarithmic)" : ""}</text>`
+    + `<text transform="translate(13 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle" class="pax">total setup time${ly ? " (logarithmic)" : ""}</text>`;
+  for (const [t, s] of f.optalcp) g += `<rect x="${x(t) - 4}" y="${y(s) - 4}" width="8" height="8" class="popt"><title>OptalCP: tardiness ${num(t)}, setup time ${num(s)}</title></rect>`;
+  for (const [t, s, key] of f.points.filter(p => !p[2])) g += `<circle cx="${x(t)}" cy="${y(s)}" r="2.6" class="ppt"><title>tardiness ${num(t)}, setup time ${num(s)}</title></circle>`;
+  for (const [t, s, key] of f.points.filter(p => p[2])) g += `<a href="schedule.html?i=${encodeURIComponent(key)}&p=swc"><circle cx="${x(t)}" cy="${y(s)}" r="5" class="ppick"><title>tardiness ${num(t)}, setup time ${num(s)}: open the schedule</title></circle></a>`;
+  return `<svg viewBox="0 0 ${W} ${H}" class="plot" role="img" aria-label="Pareto front of ${esc(f.instance)}">${g}</svg>`;
+}
+function siteSwc(d) {
+  const mb = b => b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB";
+  const first = document.querySelector("#fams .fam"), box = document.getElementById("sjs");
+  const intro = `<section class="card"><div class="fhead"><h2>schweminOPT Work Centre set (SWC, 2026)</h2>`
+    + `<span class="fsum">${d.set.length} instances · 100 × 20 to 1000 × 100 · ${num(Math.min(...d.set.map(f => f.operations)))} to ${num(Math.max(...d.set.map(f => f.operations)))} operations</span></div>`
+    + `<p class="lead"><b>What the set is.</b> Benchmark sets from the literature let every job visit every machine. `
+    + `In a shop a job visits a few work centres, can run on any of a centre's similar machines, and a machine needs a `
+    + `changeover when the product changes. These instances have that shape. Machines are grouped into work centres `
+    + `in the order of the process, each with machines in proportion to its share of the work. Jobs are orders of a `
+    + `product family: a family has a route through 3 to 10 centres and a base time per step, a job a lot size. An `
+    + `operation runs on one of the machines of its centre (1.9 to 2.7 options on average). In six centres of ten a `
+    + `machine needs a changeover between jobs of different families, none within a family. Four jobs in ten are in `
+    + `the shop at the start, the others arrive later; every job has a due date and a weight of 4, 2 or 1.</p>`
+    + `<p class="lead"><b>The objectives.</b> One section per objective below: the total weighted tardiness (sum of `
+    + `weight × max(0, end − due date)), the weighted number of late jobs, the maximum lateness (the largest end − due `
+    + `date), tardiness plus five times the total setup time as one weighted sum, and a strict order (as few late jobs `
+    + `as possible first, then as little tardiness as possible). Further down, the Pareto fronts of tardiness against `
+    + `total setup time: many schedules from one run, none better than another on both.</p>`
+    + `<p class="lead"><b>How the comparison with OptalCP is run.</b> Both solvers get the same model and the same `
+    + `wall-clock time on the same desktop PC, at the same time: one run of the GPU solver on an AMD Radeon RX 6700 XT `
+    + `(600 s for the tardiness, 300 s for the others) and one run of OptalCP 2026.11.0 (preview edition) with its `
+    + `default search settings and 12 threads on an AMD Ryzen 7 5700X. There is one run per instance, objective and `
+    + `solver, so differences of a few percent are within what another seed can change. The instances are our own, `
+    + `and OptalCP was not tuned for them; its lower bounds are far from its solutions here, so no value below is `
+    + `known to be near the optimum. Schedules exist for instance 1 of every size so far.</p>`
+    + `<p class="links"><a href="swc/README.md">README (format)</a> · <a href="swc/swc_index.csv" download>instance list</a> · `
+    + `<a href="swc/checksums.sha256" download>checksums</a> · <a href="swc/generate.py" download>generator</a></p></section>`;
+  if (first) first.insertAdjacentHTML("beforebegin", intro); else box.innerHTML = intro;
+  if (d.fronts.length) box.insertAdjacentHTML("beforeend", `<section class="card"><div class="fhead"><h2>Pareto fronts: tardiness against setup time</h2>`
+    + `<span class="fsum">${d.fronts.length} instance${d.fronts.length > 1 ? "s" : ""} · one run of 300 s each</span></div>`
+    + `<p class="lead">Each dot is one checked schedule of a single run that searched many trade-offs at once; no dot is `
+    + `better than another in both objectives. The larger dots open a schedule's Gantt chart. Squares, where shown, are `
+    + `runs of OptalCP on single weightings of the two objectives (six runs sharing the 12 threads, 300 s). The `
+    + `download has the schedules of the front.</p></section>`);
+  for (const f of d.fronts) {
+    const t = f.points.map(p => p[0]), s = f.points.map(p => p[1]);
+    box.insertAdjacentHTML("beforeend", `<section class="card"><div class="fhead"><h2>${esc(f.instance)} · front</h2>`
+      + `<span class="fsum">${f.jobs} × ${f.machines} · ${num(f.operations)} ops · ${f.points.length} schedules · tardiness ${num(Math.min(...t))} to ${num(Math.max(...t))} · setup time ${num(Math.min(...s))} to ${num(Math.max(...s))}</span></div>`
+      + frontPlot(f)
+      + `<p class="links"><a href="${esc(f.solution_url)}" download>schedules of the front (${f.schedules_in_download} of ${f.points.length})</a> · `
+      + `<a href="${esc(f.instance_url)}" download>instance</a> · ${esc(gpuName(f.system))}, ${f.run_seconds} s, ${esc(f.date)}</p></section>`);
+  }
+  const body = d.set.map(f => `<tr><td>${esc(f.name)}<div class="sub">${f.jobs} × ${f.machines} · ${f.centres} centres · ${f.families} families</div></td>`
+    + `<td class="n">${num(f.operations)}<div class="sub">${f.per_job} per job</div></td>`
+    + `<td class="n">${f.per_op}<div class="sub">${f.setup_centres} centres with changeovers</div></td>`
+    + `<td class="dl"><a href="${esc(f.file)}" download>instance</a><div class="sub">${mb(f.bytes)}${f.has ? "" : " · no schedule yet"}</div></td></tr>`).join("");
+  box.insertAdjacentHTML("beforeend", `<section class="card"><div class="fhead"><h2>All instances of the set</h2>`
+    + `<span class="fsum">${d.set.length} instances · 3 per size</span></div>`
+    + `<div class="tbox"><table class="sjst"><thead><tr><th>instance</th><th class="n">operations</th>`
+    + `<th class="n">machines per operation</th><th>download</th></tr></thead><tbody>${body}</tbody></table></div></section>`);
+}
+
 // ---------------------------------------------------------------- schedule page (Gantt chart)
 async function siteSchedule(v) {
   const inst = new URLSearchParams(location.search).get("i") || "";
@@ -354,11 +453,21 @@ async function siteSchedule(v) {
   catch (e) { document.getElementById("title").textContent = `no schedule for "${inst}"`; return; }
   document.title = `${d.instance} Schedule`;
   const [cls, label] = d.verdict ? verdict(d) : ["", ""];
-  document.getElementById("title").innerHTML = `${esc(d.instance)} <span class="chip ${cls}" style="font-size:.8rem;vertical-align:middle">${label}</span>`;
+  document.getElementById("title").innerHTML = `${esc(d.instance)}${SWC ? ` <span class="fsum">${esc(d.what)}</span>` : ""}${SWC && !label ? "" : ` <span class="chip ${cls}" style="font-size:.8rem;vertical-align:middle">${label}</span>`}`;
   document.getElementById("sub").textContent = `${d.solver}. System: ${d.system}.${d.date ? " Run of " + d.date + "." : ""}`;
   const crit = d.ops.reduce((n, o) => n + o[5], 0);
-  if (DUE) document.getElementById("lcrit").textContent = "operation of a late job";
-  document.getElementById("info").innerHTML = (DUE ? [`weighted tardiness ${num(d.objective)}`,
+  if (DUE || SWC) document.getElementById("lcrit").textContent = "operation of a late job";
+  document.getElementById("info").innerHTML = (SWC ? [d.topic === "tardiness" ? "" : `${d.what}: ${d.objective_text}`,
+    d.ref_failed ? `${d.ref}: no solution` : d.ub == null ? "" : `${d.ref} ${d.ub_text || num(d.ub)}`,
+    d.gap == null ? "" : `gap ${(d.gap > 0 ? "+" : "") + d.gap.toFixed(2)} %`,
+    `weighted tardiness ${num(d.parts.tardiness)}`, `${d.parts.late_count} of ${d.jobs} jobs late`,
+    `maximum lateness ${num(d.parts.lateness)}`, `total setup time ${num(d.parts.setup)}`, `makespan ${num(d.makespan)}`,
+    `time to best ${secs(d.time_to_best, d.time_exact)}`, `run ${secs(d.run_seconds, true)}`,
+    `${d.jobs} jobs × ${d.machines} machines in ${d.centres} work centres`, `${d.families} product families`,
+    `${num(d.operations)} operations`, `${num(d.options)} machine options`,
+    `<a href="${esc(d.instance_url)}" download>instance (JSON)</a>`,
+    `<a href="${esc(d.solution_url)}" download>schedule (option and start per operation)</a>`]
+    : DUE ? [`weighted tardiness ${num(d.objective)}`,
     `${d.ref || "best known"} ${num(d.ub)}${d.ub_source ? " (" + esc(d.ub_source) + ")" : ""}`, `lower bound ${num(d.lb)}`,
     d.gap == null ? "" : `gap ${(d.gap > 0 ? "+" : "") + d.gap.toFixed(2)} %`,
     `${d.late_jobs} of ${d.jobs} jobs late`, `makespan ${num(d.makespan)}`, tight(d),
@@ -417,10 +526,11 @@ async function siteSchedule(v) {
   cv.addEventListener("mousemove", e => {
     const o = at(e); if (!o) { tip.hidden = true; return; }
     const [j, k, m, s, du, c] = o;
-    const jobLine = !DUE ? "" : `\njob ends ${d.ends[j]}, due ${d.due[j]}, weight ${d.weights[j]}`
+    const jobLine = !(DUE || SWC) ? "" : (SWC ? `\nfamily ${d.family[j]}, released ${d.release[j]}` : "")
+      + `\njob ends ${d.ends[j]}, due ${d.due[j]}, weight ${d.weights[j]}`
       + (d.ends[j] > d.due[j] ? `\nlate by ${d.ends[j] - d.due[j]}` : "\non time");
     tip.textContent = `job ${j}, operation ${k}\nmachine ${m + (ONE ? 1 : 0)}\n${s} – ${s + du} (duration ${du})`
-      + (DUE ? jobLine : c ? "\ncritical" : "");
+      + (DUE || SWC ? jobLine : c ? "\ncritical" : "");
     tip.hidden = false; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 12) + "px";
   });
   cv.addEventListener("mouseleave", () => { tip.hidden = true; });
