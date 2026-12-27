@@ -12,13 +12,14 @@ const VERDICT = { "improves the best known value": ["improves", "below best know
 const tight = r => r.factor ? "factor " + r.factor : "tau " + r.tau.toFixed(2);
 const verdict = r => { const v = VERDICT[r.verdict]; if (!v) return ["", r.ref_failed ? "no OptalCP solution" : "–"];
   return r.ref ? [v[0], { improves: "below OptalCP", equals: "equal to OptalCP", above: "above OptalCP" }[v[0]]] : v; };
-const PROBLEM = (p => p === "fjsp" || p === "fjsps" || p === "dd" || p === "swc" ? p : "jsp")(new URLSearchParams(location.search).get("p"));
+const PROBLEM = (p => p === "fjsp" || p === "fjsps" || p === "dd" || p === "swc" || p === "cal" ? p : "jsp")(new URLSearchParams(location.search).get("p"));
+const CAL = PROBLEM === "cal";  // (shops with calendars: weighted days late, a Gantt chart with shifts)
 const SWC = PROBLEM === "swc";  // (the work centre set: several objectives per instance, and fronts)
 const SETUPS = PROBLEM === "fjsps";  // (flexible job shop with sequence-dependent setup times: its own tab and data)
 const DUE = PROBLEM === "dd";  // (job shop with due dates, total weighted tardiness: its own tab and data)
 const ONE = PROBLEM === "fjsp" || PROBLEM === "fjsps";  // (.fjs instances: machines numbered from 1)
-const INDEX = { jsp: "index", fjsp: "fjsp_index", fjsps: "fjsps_index", dd: "dd_index", swc: "swc_index" }[PROBLEM];
-const DATA = { jsp: "", fjsp: "fjsp/", fjsps: "fjsps/", dd: "dd/", swc: "swc/" }[PROBLEM];
+const INDEX = { jsp: "index", fjsp: "fjsp_index", fjsps: "fjsps_index", dd: "dd_index", swc: "swc_index", cal: "cal_index" }[PROBLEM];
+const DATA = { jsp: "", fjsp: "fjsp/", fjsps: "fjsps/", dd: "dd/", swc: "swc/", cal: "cal/" }[PROBLEM];
 const LEAD = {
   jsp: `For every instance, the best schedule our GPU solvers have found. Each one is checked independently against
   ScheduleOpt's instance file (job order, machine capacity, makespan recomputed from the machine sequences) and compared with
@@ -54,7 +55,13 @@ const LEAD = {
   and the Pareto fronts of tardiness against setup time. Each schedule is checked independently against the instance
   file (machine options, release dates, job order, machine capacity including changeovers) and its objective is
   recomputed. There are no literature values; the schedules are compared with a run of OptalCP on the same model at
-  the same time. Click an instance for its Gantt chart.` };
+  the same time. Click an instance for its Gantt chart.`,
+  cal: `Shops with shift calendars: jobs visit a few work centres, an operation can run on several machines, machines need a
+  setup when the product family changes, and work stops at night, at weekends and during downtimes. The goal is to
+  keep the days late as low as possible, weighted by priority. For every shop, the schedule our GPU
+  solver found in 20 or 60 seconds. Each schedule is checked independently against the shop's file (machine options,
+  shifts, setups, lags, deadlines), and its days late are computed again. The schedules are compared with a run of OptalCP
+  at the same time limit. Click a shop for its Gantt chart.` };
 
 // ---------------------------------------------------------------- index page
 // (v: the build stamp, appended to every data URL: GitHub Pages lets browsers cache files for 10 minutes, and old data
@@ -66,14 +73,19 @@ async function siteIndex(v) {
     fjsp: "schweminOPT best flexible job shop schedules",
     fjsps: "schweminOPT best flexible job shop schedules with setup times",
     dd: "schweminOPT best job shop schedules with due dates",
-    swc: "schweminOPT schedules for the work centre set" }[PROBLEM];
+    swc: "schweminOPT schedules for the work centre set",
+    cal: "schweminOPT schedules for shops with calendars" }[PROBLEM];
   document.getElementById("lead").textContent = LEAD[PROBLEM].replace(/\s+/g, " ");
   const data = await (await fetch(`data/${INDEX}.json?v=${v}`)).json();
   const rows = data.rows;
   const lit = rows.filter(r => !r.ref && r.ub != null), own = rows.filter(r => !(!r.ref && r.ub != null));
   const cnt = k => lit.filter(r => VERDICT[r.verdict] && VERDICT[r.verdict][0] === k).length;
   const vs = k => rows.filter(r => verdict(r)[0] === k).length;
-  document.getElementById("tiles").innerHTML = (SWC
+  document.getElementById("tiles").innerHTML = (CAL
+    ? [["shops in the set", data.set.length], ["with a schedule", rows.length],
+       ["proven optimal", rows.filter(r => r.optimum === r.objective).length], ["below OptalCP", vs("improves")],
+       ["equal to OptalCP", vs("equals")], ["above OptalCP", vs("above")], ["no OptalCP solution", rows.filter(r => r.ref_failed).length]]
+    : SWC
     ? [["instances in the set", data.set.length], ["schedules below", rows.length], ["below OptalCP", vs("improves")],
        ["equal to OptalCP", vs("equals")], ["above OptalCP", vs("above")], ["Pareto fronts", data.fronts.length]]
     : SETUPS || DUE
@@ -100,13 +112,18 @@ async function siteIndex(v) {
                  "Work centre set · Total weighted tardiness", "Work centre set · Weighted number of late jobs",
                  "Work centre set · Maximum lateness", "Work centre set · Tardiness + 5 × total setup time (weighted sum)",
                  "Work centre set · Late jobs first, then tardiness (strict order)",
-                 "Work centre set · Larger of tardiness and 8 × total setup time (weighted maximum)"];
+                 "Work centre set · Larger of tardiness and 8 × total setup time (weighted maximum)",
+                 "Shop calendars · One calendar for the whole plant", "Shop calendars · A bottleneck on three shifts",
+                 "Shop calendars · Downtimes on half of the machines", "Shop calendars · A downtime on every machine",
+                 "Shop calendars · Machines that run unattended", "Shop calendars · Different shifts per work centre",
+                 "Shop calendars · Small shops with tighter due dates", "Shop calendars · Known optimum: proven shops side by side",
+                 "Shop calendars · Known optimum 0: planned first, due dates from the plan"];
   const fams = [...new Set(rows.map(r => r.family))]
     .sort((a, b) => ((ORDER.indexOf(a) + 1) || 99) - ((ORDER.indexOf(b) + 1) || 99) || a.localeCompare(b));
   document.getElementById("foot").insertAdjacentHTML("beforeend", ` Generated ${esc(data.generated)}.`);
   // (two lines per cell, so everything fits without scrolling sideways; a header sorts by its cell's first line)
-  const cols = [["instance", "instance", ""], SWC ? ["objective", "objective", "n"] : DUE ? ["objective", "weighted tardiness", "n"] : ["makespan", "makespan", "n"],
-                ["gap", "result", ""],
+  const cols = [["instance", "instance", ""], CAL ? ["objective", "days late", "n"] : SWC ? ["objective", "objective", "n"] : DUE ? ["objective", "weighted tardiness", "n"] : ["makespan", "makespan", "n"],
+                [CAL ? "diff" : "gap", "result", ""],
                 ["time_to_best", "time to best", "n"], ["system", "run", ""], ["date", "date", ""]];
   const st = { q: "", ver: "" };
   const box = document.getElementById("fams");
@@ -131,6 +148,16 @@ async function siteIndex(v) {
     const gap = r.gap == null ? "–" : (r.gap > 0 ? "+" : "") + r.gap.toFixed(2) + " %";
     const tt = r.time_exact ? "when the run first reached this value"
                             : "first checkpoint of the run that shows it (the exact time was not recorded)";
+    if (CAL) return `<tr><td>${name}<div class="sub">${r.jobs} × ${r.machines} · ${num(r.operations)} ops</div></td>`
+      + `<td class="n">${num(r.objective)}<div class="sub">${r.ref && !r.ref_failed ? `<span title="${esc(r.ref)}">OptalCP</span> ${num(r.ub)} · ` : ""}`
+      + `${r.optimum != null ? `optimum ${num(r.optimum)}` : `LB ${num(r.lb)}`}</div></td>`
+      + `<td><span class="chip ${cls}">${label}</span><div class="sub">${r.objective === r.optimum ? "optimal · " : r.diff ? `${r.diff > 0 ? "+" : "−"}${num(Math.abs(r.diff))} · ` : ""}`
+      + `${r.late_jobs} of ${r.jobs} jobs late</div></td>`
+      + `<td class="n" title="${tt}">${secs(r.time_to_best, r.time_exact)}<div class="sub">of ${secs(r.run_seconds, true)}</div></td>`
+      + `<td title="${esc(r.system)}&#10;${esc(r.solver)}">${esc(gpuName(r.system))}<div class="sub">${esc(r.solver_short || r.solver)}</div></td>`
+      + `<td>${esc(r.date)}</td>`
+      + `<td class="dl"><a href="${esc(r.solution_url)}" download title="machine, setup and run times of every operation (JSON)">schedule</a>`
+      + `<div class="sub"><a href="${esc(r.instance_url)}" download title="the shop (JSON, see the README)">instance</a></div></td></tr>`;
     if (SWC) return `<tr><td><a href="schedule.html?i=${encodeURIComponent(r.key)}&p=swc">${esc(r.instance)}</a><div class="sub">${r.jobs} × ${r.machines} · ${num(r.operations)} ops</div></td>`
       + `<td class="n">${esc(r.objective_text)}<div class="sub">${r.ref_failed ? "OptalCP: no solution" : r.ub == null ? "no OptalCP run" : `<span title="${esc(r.ref)}">OptalCP</span> ${r.ub_text ? esc(r.ub_text) : num(r.ub)}`}</div></td>`
       + `<td><span class="chip ${cls}">${label}</span><div class="sub">${r.gap == null ? "" : gap + " · "}${r.late_jobs} of ${r.jobs} jobs late</div></td>`
@@ -179,7 +206,7 @@ async function siteIndex(v) {
     }
     document.getElementById("count").textContent = `${shown} of ${rows.length}`;
   };
-  if (SWC) siteSwc(data); else if (DUE) siteSdd(v, rows); else if (SETUPS) siteSetups(); else if (F) siteSfjs(v, rows); else siteSjs(v);
+  if (CAL) siteCal(data); else if (SWC) siteSwc(data); else if (DUE) siteSdd(v, rows); else if (SETUPS) siteSetups(); else if (F) siteSfjs(v, rows); else siteSjs(v);
   document.getElementById("q").addEventListener("input", e => { st.q = e.target.value; fill(); });
   document.getElementById("ver").addEventListener("change", e => { st.ver = e.target.value; fill(); });
   for (const c of cards) c.el.querySelectorAll("th[data-k]").forEach(th => th.addEventListener("click", () => {
@@ -443,6 +470,162 @@ function siteSwc(d) {
     + `<th class="n">machines per operation</th><th>download</th></tr></thead><tbody>${body}</tbody></table></div></section>`);
 }
 
+// ---------------------------------------------------------------- shops with calendars: the set, and their Gantt chart
+function siteCal(d) {
+  const mb = b => b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " KB";
+  const first = document.querySelector("#fams .fam"), box = document.getElementById("sjs");
+  const big = d.set.filter(f => !f.has), none = d.rows.filter(r => r.ref_failed), mem = none.filter(r => r.ref_memory);
+  const range = k => `${num(Math.min(...d.set.map(f => f[k])))} to ${num(Math.max(...d.set.map(f => f[k])))}`;
+  const intro = `<section class="card"><div class="fhead"><h2>schweminOPT Calendar Shop set (SCS, 2026)</h2>`
+    + `<span class="fsum">${d.set.length} shops · ${range("jobs")} jobs · ${range("machines")} machines · ${range("operations")} operations</span></div>`
+    + `<p class="lead"><b>What the set is.</b> Made-up shops in the shape of a make-to-order plant. A job is an order of a `
+    + `product family with a route through 2 to 8 work centres; an operation runs on one of several machines of its centre. A `
+    + `setup is needed when the family changes, and it has to fit into one shift. A run pauses when the shift ends and goes on `
+    + `in the next one. Some steps are followed by a waiting time, and some orders go to a supplier in between.</p>`
+    + `<p class="lead"><b>Days late.</b> The plant has one deadline a day, when it opens. A job is late by the number of days `
+    + `between the deadline it was due for and the one it is ready for, times its weight (4, 2 or 1); the weekend counts too. The due dates are `
+    + `tight on purpose, so many shops have no plan without a late job.</p>`
+    + `<p class="lead"><b>How the comparison with OptalCP is run.</b> Both solvers get the same shop, the same objective and `
+    + `the same time: 20 s up to 30 jobs, 60 s above. One run of the GPU solver on an AMD Radeon RX 6700 XT and one run of `
+    + `OptalCP 2026.11.0 (preview edition) with our model of the shop, its default search settings and 12 threads on an AMD `
+    + `Ryzen 7 5700X. The two series ran side by side on the same PC. ${none.length ? `On ${none.length} shops, the smallest with ${Math.min(...none.map(r => r.jobs))} jobs, OptalCP had `
+    + `no plan when the time was up${mem.length ? `, on ${mem.length} of them because it reached its memory limit of 19 GB` : ""}: those rows are marked "no OptalCP `
+    + `solution". More time or another model of the shop may well change that. ` : ""}Two runs of the GPU solver differ by 8 to 20 % on `
+    + `larger shops, so smaller differences say little. The shops are our own, and OptalCP was not tuned for them. An `
+    + `"optimum" was proved by OptalCP, in this run or a longer one, or is known from how the shop was made.</p>`
+    + `<p class="links"><a href="scs/README.md">README (format and rules)</a> · <a href="scs/SCS2026.zip" download>${d.zip_count} shops (zip, ${mb(d.zip_bytes)})</a> · `
+    + `<a href="scs/scs_index.csv" download>instance list</a> · <a href="scs/checksums.sha256" download>checksums</a></p></section>`;
+  if (first) first.insertAdjacentHTML("beforebegin", intro); else box.innerHTML = intro;
+  if (!big.length) return;
+  const body = big.map(f => `<tr><td>${esc(f.instance)}<div class="sub">${f.jobs} × ${f.machines} · ${esc(f.family.split(" · ")[1])}</div></td>`
+    + `<td class="n">${num(f.operations)}<div class="sub">${f.families} families</div></td>`
+    + `<td class="n">${f.per_op}<div class="sub">${f.centres} work centres</div></td>`
+    + `<td class="dl"><a href="${esc(f.file)}" download>instance</a><div class="sub">${mb(f.bytes)}</div></td></tr>`).join("");
+  box.insertAdjacentHTML("beforeend", `<section class="card"><div class="fhead"><h2>Larger shops, without a schedule yet</h2>`
+    + `<span class="fsum">${big.length} shops · packed with xz</span></div>`
+    + `<div class="tbox"><table class="sjst"><thead><tr><th>instance</th><th class="n">operations</th>`
+    + `<th class="n">machines per operation</th><th>download</th></tr></thead><tbody>${body}</tbody></table></div></section>`);
+}
+const WEEKDAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const clock = t => `${WEEKDAY[Math.floor(t / 1440) % 7]} ${String(Math.floor(t % 1440 / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}, week ${Math.floor(t / 10080) + 1}`;
+const hours = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+function calInfo(d) {
+  return [`weighted days late ${num(d.objective)}`, d.ref_failed ? `${d.ref}: no solution${d.ref_memory ? " (19 GB of memory used up)" : ""}` : d.ref ? `${d.ref}: ${num(d.ub)}` : "",
+    d.optimum != null ? `optimum ${num(d.optimum)}` : `lower bound ${num(d.lb)}`, `${d.late_jobs} of ${d.jobs} jobs late`, `plan ends ${clock(d.makespan)}`,
+    `time to best ${secs(d.time_to_best, true)}`, `run ${secs(d.run_seconds, true)}`, `${d.jobs} jobs × ${d.machines} machines in ${d.centres} work centres`,
+    `${d.families} product ${d.families === 1 ? "family" : "families"}`, `${num(d.operations)} operations${d.external ? `, ${d.external} at a supplier` : ""}`,
+    `<a href="${esc(d.instance_url)}" download>instance (JSON)</a>`, `<a href="${esc(d.solution_url)}" download>schedule (times per operation)</a>`];
+}
+// (per machine the closed times grey, downtimes hatched; a setup lower than a run; a run's pauses as a line; one column per day)
+function calChart(d) {
+  document.querySelector(".legend").innerHTML = `<span><span class="sw" style="background:var(--g-op)"></span>run</span>
+    <span><span class="sw" style="background:var(--g-crit)"></span>run of a late job</span>
+    <span><span class="sw" style="background:var(--g-job)"></span>selected job</span>
+    <span><span class="sw low" style="background:var(--g-setup)"></span>setup</span>
+    <span><span class="sw pause" style="background:var(--g-op)"></span>run pauses</span>
+    <span><span class="sw closed"></span>nobody there</span>
+    ${d.kinds.some(k => k.off.length) ? `<span><span class="sw off"></span>downtime</span>` : ""}
+    <span>rows = machines, lines between work centres${d.ext.length ? ", last row = suppliers" : ""} · hover for details · click a bar to follow its job, again to clear</span>`;
+  const cv = document.getElementById("gc"), box = document.getElementById("gbox"), tip = document.getElementById("tip");
+  cv.setAttribute("role", "img"); cv.setAttribute("aria-label", `Gantt chart of ${d.instance}; the schedule download has every time`);
+  const EXT = d.ext.length ? 1 : 0, bars = [];
+  let job = null, over = null;
+  const pieces = o => {   // (the parts of the run in which the machine runs)
+    const k = d.kinds[d.calendar[o[2]]], out = [];
+    for (const [a, b] of o[8] ? k.att : k.run) { if (b <= o[5]) continue; if (a >= o[6]) break; out.push([Math.max(a, o[5]), Math.min(b, o[6])]); }
+    return out;
+  };
+  const parts = d.ops.map(pieces);
+  const draw = () => {
+    const css = getComputedStyle(document.documentElement), col = n => css.getPropertyValue(n).trim();
+    const left = 46, right = 14, top = 26, n = d.machines + EXT, rowH = Math.max(6, Math.min(26, Math.floor(640 / n)));
+    const days = Math.max(1, d.makespan / 1440);
+    const W = Math.max(640, box.clientWidth - 2, left + right + Math.round(days * 44)), H = top + rowH * n + 8, dpr = window.devicePixelRatio || 1;
+    cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px";
+    const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const x = t => left + t * (W - left - right) / d.makespan, end = d.makespan, y = m => top + m * rowH;
+    const rect = (a, b, m, c) => { if (a < end) { ctx.fillStyle = c; ctx.fillRect(x(a), y(m), x(Math.min(b, end)) - x(a), rowH); } };
+    ctx.fillStyle = col("--surface"); ctx.fillRect(0, 0, W, H);
+    const tile = document.createElement("canvas"); tile.width = tile.height = 6;
+    const tc = tile.getContext("2d"); tc.strokeStyle = col("--g-off"); tc.lineWidth = 1.3;
+    tc.beginPath(); for (const s of [-6, 0, 6]) { tc.moveTo(s, 6); tc.lineTo(s + 6, 0); } tc.stroke();
+    const hatch = ctx.createPattern(tile, "repeat");
+    for (let m = 0; m < d.machines; m++) {
+      const k = d.kinds[d.calendar[m]];
+      rect(0, end, m, col("--g-closed"));
+      for (const [a, b] of k.att) rect(a, b, m, col("--surface"));
+      for (const [a, b] of k.off) rect(a, b, m, hatch);
+    }
+    ctx.font = "11px " + col("--mono"); ctx.textBaseline = "middle"; ctx.textAlign = "left"; ctx.lineWidth = 1;
+    const dayW = x(1440) - x(0), week = dayW < 34;
+    for (let t = 0, i = 0; t < end; t += 1440, i++) {
+      if (week && i % 7) continue;
+      ctx.strokeStyle = col("--line"); ctx.beginPath(); ctx.moveTo(Math.round(x(t)) + .5, top - 12); ctx.lineTo(Math.round(x(t)) + .5, H - 8); ctx.stroke();
+      ctx.fillStyle = col("--muted");
+      if (x(t) + 24 < W) ctx.fillText(i % 7 ? WEEKDAY[i % 7] : week ? `week ${i / 7 + 1}` : dayW > 76 ? `Mon, week ${i / 7 + 1}` : `wk ${i / 7 + 1}`, x(t) + 3, 11);
+    }
+    ctx.strokeStyle = col("--line");
+    for (let m = 1; m <= d.machines; m++) if (m === d.machines ? EXT : d.centre[m] !== d.centre[m - 1]) {
+      ctx.beginPath(); ctx.moveTo(left, y(m) + .5); ctx.lineTo(W - right, y(m) + .5); ctx.stroke(); }
+    ctx.textAlign = "right"; ctx.fillStyle = col("--muted");
+    for (let m = 0, every = Math.ceil(12 / rowH); m < d.machines; m += every) ctx.fillText("M" + m, left - 6, y(m) + rowH / 2);
+    if (EXT) ctx.fillText("ext", left - 6, y(d.machines) + rowH / 2);
+    const pad = rowH > 10 ? 2 : 1, h = rowH - 2 * pad;
+    bars.length = 0;
+    const shade = (j, late) => { ctx.globalAlpha = job != null && job !== j ? 0.2 : 1; return col(job === j ? "--g-job" : late ? "--g-crit" : "--g-op"); };
+    d.ops.forEach((o, q) => {
+      const [j, , m, ss, se, rs, en, late] = o, c = shade(j, late), by = y(m) + pad;
+      if (se > ss) { ctx.fillStyle = col("--g-setup"); ctx.fillRect(x(ss), by + h * .25, Math.max(1, x(se) - x(ss)), h * .5); }
+      ctx.fillStyle = c;
+      if (parts[q].length > 1) ctx.fillRect(x(rs), by + h / 2 - .75, x(en) - x(rs) - 2, 1.5);
+      parts[q].forEach(([a, b], i) => { const w = x(b) - x(a); ctx.fillRect(x(a), by, Math.max(1, w - (i === parts[q].length - 1 && w > 3 ? 1 : 0)), h); });
+      bars.push([x(ss), by, Math.max(2, x(en) - x(ss)), h, o, null]);
+    });
+    for (const e of d.ext) {
+      const [j, , a, b] = e, by = y(d.machines) + pad, late = d.days[j] > 0;
+      ctx.fillStyle = shade(j, late); ctx.globalAlpha *= job === j ? 1 : 0.45;
+      ctx.fillRect(x(a), by, Math.max(1, x(b) - x(a)), h);
+      bars.push([x(a), by, Math.max(2, x(b) - x(a)), h, null, e]);
+    }
+    ctx.globalAlpha = 1;
+    if (over) { ctx.strokeStyle = col("--fg"); ctx.lineWidth = 1.2; ctx.strokeRect(over[0], over[1] - .5, over[2], over[3] + 1); }
+    if (job != null && d.deadline[job] <= end) {
+      const at = x(d.deadline[job]);
+      ctx.strokeStyle = col("--bad"); ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
+      ctx.beginPath(); ctx.moveTo(at, top - 4); ctx.lineTo(at, H - 8); ctx.stroke(); ctx.setLineDash([]);
+      ctx.font = "600 11px " + col("--mono"); const w = ctx.measureText("deadline").width;
+      const tx = Math.min(W - w - 6, at + 4);
+      ctx.fillStyle = col("--surface"); ctx.fillRect(tx - 2, 3, w + 4, 15); ctx.fillStyle = col("--fg"); ctx.textAlign = "left"; ctx.fillText("deadline", tx, 11);
+    }
+  };
+  const at = e => {
+    const r = cv.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+    for (let i = bars.length - 1; i >= 0; i--) { const [bx, by, bw, bh] = bars[i];
+      if (px >= bx - 1 && px <= bx + bw + 1 && py >= by - 1 && py <= by + bh + 1) return bars[i]; }
+    return null;
+  };
+  const same = (a, b) => (a && (a[4] || a[5])) === (b && (b[4] || b[5]));
+  cv.addEventListener("mousemove", e => {
+    const b = at(e);
+    if (!same(b, over)) { over = b; draw(); }
+    if (!b) { tip.hidden = true; return; }
+    const o = b[4], x = b[5], j = o ? o[0] : x[0];
+    const own = o ? `job ${j}, operation ${o[1]}\nmachine ${o[2]}, work centre ${d.centre[o[2]]}`
+      + (o[4] > o[3] ? `\nsetup ${clock(o[3])} (${hours(o[4] - o[3])})` : "\nno setup") + `\nrun ${clock(o[5])} – ${clock(o[6])}` + (o[8] ? "\nsomebody must be there" : "")
+      : `job ${j}, operation ${x[1]}\nat a supplier\n${clock(x[2])} – ${clock(x[3])}`;
+    tip.textContent = own + `\nfamily ${d.product[j]}, weight ${d.weights[j]}\nreleased ${clock(d.release[j])}\ndeadline ${clock(d.deadline[j])}\njob ends ${clock(d.ends[j])}`
+      + (d.days[j] ? `\n${d.days[j]} day${d.days[j] > 1 ? "s" : ""} late` : "\non time");
+    tip.hidden = false;
+    tip.style.left = Math.max(4, Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8)) + "px";
+    tip.style.top = (e.clientY + 12 + tip.offsetHeight > innerHeight ? Math.max(4, e.clientY - tip.offsetHeight - 10) : e.clientY + 12) + "px";
+  });
+  cv.addEventListener("mouseleave", () => { tip.hidden = true; over = null; draw(); });
+  cv.addEventListener("click", e => { const b = at(e), j = b && (b[4] || b[5])[0]; job = b && job !== j ? j : null; over = null; draw(); });
+  window.addEventListener("resize", draw);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+  draw();
+}
+
 // ---------------------------------------------------------------- schedule page (Gantt chart)
 async function siteSchedule(v) {
   const inst = new URLSearchParams(location.search).get("i") || "";
@@ -452,9 +635,11 @@ async function siteSchedule(v) {
   try { d = await (await fetch(`data/${DATA}${encodeURIComponent(inst)}.json?v=${v}`)).json(); }
   catch (e) { document.getElementById("title").textContent = `no schedule for "${inst}"`; return; }
   document.title = `${d.instance} Schedule`;
-  const [cls, label] = d.verdict ? verdict(d) : ["", ""];
-  document.getElementById("title").innerHTML = `${esc(d.instance)}${SWC ? ` <span class="fsum">${esc(d.what)}</span>` : ""}${SWC && !label ? "" : ` <span class="chip ${cls}" style="font-size:.8rem;vertical-align:middle">${label}</span>`}`;
+  const [cls, label] = d.verdict || d.ref_failed ? verdict(d) : ["", ""];
+  document.getElementById("title").innerHTML = `${esc(d.instance)}${SWC ? ` <span class="fsum">${esc(d.what)}</span>` : ""}${!label ? "" : ` <span class="chip ${cls}" style="font-size:.8rem;vertical-align:middle">${label}</span>`}`;
   document.getElementById("sub").textContent = `${d.solver}. System: ${d.system}.${d.date ? " Run of " + d.date + "." : ""}`;
+  const spans = list => list.filter(Boolean).map(x => `<span>${x.startsWith("<a") ? x : esc(x)}</span>`).join("");
+  if (CAL) { document.getElementById("info").innerHTML = spans(calInfo(d)); calChart(d); return; }
   const crit = d.ops.reduce((n, o) => n + o[5], 0);
   if (DUE || SWC) document.getElementById("lcrit").textContent = "operation of a late job";
   document.getElementById("info").innerHTML = (SWC ? [d.topic === "tardiness" ? "" : `${d.what}: ${d.objective_text}`,
