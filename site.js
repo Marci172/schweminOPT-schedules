@@ -479,22 +479,19 @@ function siteCal(d) {
   const intro = `<section class="card"><div class="fhead"><h2>schweminOPT Calendar Shop set (SCS, 2026)</h2>`
     + `<span class="fsum">${d.set.length} shops · ${range("jobs")} jobs · ${range("machines")} machines · ${range("operations")} operations</span></div>`
     + `<p class="lead"><b>What the set is.</b> Made-up shops in the shape of a make-to-order plant. A job is an order of a `
-    + `product family with a route through 2 to 8 work centres; an operation runs on one of several machines of its centre. A `
-    + `setup is needed when the family changes, and it has to fit into one shift. A run pauses when the shift ends and goes on `
-    + `in the next one. Some steps are followed by a waiting time, and some orders go to a supplier in between.</p>`
-    + `<p class="lead"><b>Days late.</b> The plant has one deadline a day, when it opens. A job is late by the number of days `
-    + `between the deadline it was due for and the one it is ready for, times its weight (4, 2 or 1); the weekend counts too. The due dates are `
-    + `tight on purpose, so many shops have no plan without a late job.</p>`
+    + `product family with a route through 2 to 8 work centres. Machines need a setup when the family changes, work stops outside `
+    + `the shifts, and every job has a due date and a weight. The rules are explained <a href="#model">below</a>.</p>`
     + `<p class="lead"><b>How the comparison with OptalCP is run.</b> Both solvers get the same shop, the same objective and `
     + `the same time: 20 s up to 30 jobs, 60 s above. One run of the GPU solver on an AMD Radeon RX 6700 XT and one run of `
-    + `OptalCP 2026.11.0 (preview edition) with our model of the shop, its default search settings and 12 threads on an AMD `
+    + `OptalCP 2026.11.0 (preview edition) with <a href="#model">our model of the shop</a>, its default search settings and 12 threads on an AMD `
     + `Ryzen 7 5700X. The two series ran side by side on the same PC. ${none.length ? `On ${none.length} shops, the smallest with ${Math.min(...none.map(r => r.jobs))} jobs, OptalCP had `
     + `no plan when the time was up${mem.length ? `, on ${mem.length} of them because it reached its memory limit of 19 GB` : ""}: those rows are marked "no OptalCP `
     + `solution". More time or another model of the shop may well change that. ` : ""}Two runs of the GPU solver differ by 8 to 20 % on `
     + `larger shops, so smaller differences say little. The shops are our own, and OptalCP was not tuned for them. An `
     + `"optimum" was proved by OptalCP, in this run or a longer one, or is known from how the shop was made.</p>`
     + `<p class="links"><a href="scs/README.md">README (format and rules)</a> · <a href="scs/SCS2026.zip" download>${d.zip_count} shops (zip, ${mb(d.zip_bytes)})</a> · `
-    + `<a href="scs/scs_index.csv" download>instance list</a> · <a href="scs/checksums.sha256" download>checksums</a></p></section>`;
+    + `<a href="scs/scs_index.csv" download>instance list</a> · <a href="scs/checksums.sha256" download>checksums</a></p></section>`
+    + calModel();
   if (first) first.insertAdjacentHTML("beforebegin", intro); else box.innerHTML = intro;
   if (!big.length) return;
   const body = big.map(f => `<tr><td>${esc(f.instance)}<div class="sub">${f.jobs} × ${f.machines} · ${esc(f.family.split(" · ")[1])}</div></td>`
@@ -505,6 +502,73 @@ function siteCal(d) {
     + `<span class="fsum">${big.length} shops · packed with xz</span></div>`
     + `<div class="tbox"><table class="sjst"><thead><tr><th>instance</th><th class="n">operations</th>`
     + `<th class="n">machines per operation</th><th>download</th></tr></thead><tbody>${body}</tbody></table></div></section>`);
+}
+// (the rules in words, and one small plan that shows three of them; its times are those of the engine, checked with calendar_check.py)
+function calModel() {
+  const X = t => 84 + (t - 12) * 20.2, T = (d, h) => d * 24 + h, end = T(2, 9);   // (hours from Tuesday 00:00; the picture starts at 12:00)
+  const Y = [62, 132], H = 24, out = [];
+  const add = (x, y, w, h, cls, tip) => out.push(`<rect x="${x.toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="${h}" class="${cls}">${tip ? `<title>${tip}</title>` : ""}</rect>`);
+  const text = (x, y, s, cls = "", anchor = "start") => out.push(`<text x="${x.toFixed(1)}" y="${y}" class="${cls}" text-anchor="${anchor}">${s}</text>`);
+  const no = (x, y, n) => out.push(`<circle cx="${x.toFixed(1)}" cy="${y}" r="9" class="mno"/><text x="${x.toFixed(1)}" y="${y + 4}" class="mnot" text-anchor="middle">${n}</text>`);
+  for (const y of Y) add(X(12), y - 24, X(end) - X(12), 58, "mday");
+  for (const [a, b] of [[T(0, 22), T(1, 6)], [T(1, 22), T(2, 6)]]) for (const y of Y) add(X(a), y - 24, X(b) - X(a), 58, "mnight", "the plant is closed");
+  ["Tuesday", "Wednesday", "Thursday"].forEach((s, d) => text(X(d ? T(d, 6) : 12) + (d ? 6 : 0), 14, s, "mhead"));
+  for (const [d, h] of [[0, 12], [0, 18], [0, 22], [1, 12], [1, 18], [1, 22]]) text(X(T(d, h)), 30, `${h}:00`, "", d || h > 12 ? "middle" : "start");
+  Y.forEach((y, m) => text(74, y + 16, `machine ${m + 1}`, "", "end"));
+  const run = (m, a, b, name, cls, tip) => { add(X(a), Y[m], X(b) - X(a) - 2, H, cls, tip); if (name) text(X(a), Y[m] - 6, name, "mlab"); };
+  const setup = (m, a, b, tip) => add(X(a), Y[m] + H / 4, X(b) - X(a) - 1, H / 2, "msetup", tip);
+  run(0, 14, 18, "job A, step 1", "mrun", "job A, first operation: Tue 14:00 to 18:00");
+  setup(0, 18, 19, "setup for job B: Tue 18:00 to 19:00");
+  const b = "job B: five hours of work, Tue 19:00 to Wed 08:00";
+  run(0, 19, 22, "job B", "mlate", b);
+  add(X(22), Y[0] + H / 2 - 1, X(T(1, 6)) - X(22), 2, "mlate", b);
+  run(0, T(1, 6), T(1, 8), "", "mlate", b);
+  run(1, 13, 21.5, "job C", "mrun", "job C: Tue 13:00 to 21:30");
+  setup(1, T(1, 6), T(1, 7), "setup for job A: Wed 06:00 to 07:00");
+  run(1, T(1, 7), T(1, 10), "job A, step 2", "mrun", "job A, second operation: Wed 07:00 to 10:00");
+  for (const d of [1, 2]) { const x = X(T(d, 6)).toFixed(1);
+    out.push(`<line x1="${x}" x2="${x}" y1="20" y2="172" class="mdead"/>`); text(X(T(d, 6)), 186, `deadline, ${d === 1 ? "Wed" : "Thu"} 06:00`, "mlab", "middle"); }
+  const y = Y[0] + H / 2, x1 = X(T(1, 8)) + 16, x2 = X(T(2, 6)) - 3;
+  out.push(`<path d="M${x1.toFixed(1)} ${y}H${x2.toFixed(1)}m-6 -4l6 4l-6 4" class="marrow"/>`);
+  text(x1 + 16, y - 7, "ready for Thursday's deadline: one day late", "mlab");
+  no(X(T(1, 2)), Y[0] + H / 2, 1); no(X(T(1, 2)), Y[1] + H / 2, 2); no(x1, Y[0] + H / 2, 3);
+  const rule = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  return `<section class="card" id="model"><div class="fhead"><h2>How a shop is modelled</h2>`
+    + `<span class="fsum">the rules every schedule on this page keeps</span></div>`
+    + `<p class="lead"><b>What is decided.</b> Which machine runs each operation, and in which order every machine takes its work. `
+    + `The times follow from that: everything starts as early as the rules allow.</p>`
+    + `<div class="mfig"><svg viewBox="0 0 1000 194" role="img" aria-label="Example plan of three jobs on two machines from Tuesday noon to Thursday morning; the three numbered points are explained below">${out.join("")}</svg></div>`
+    + `<div class="legend"><span><span class="sw" style="background:var(--g-op)"></span>run</span>`
+    + `<span><span class="sw" style="background:var(--g-crit)"></span>run of a late job</span>`
+    + `<span><span class="sw low" style="background:var(--g-setup)"></span>setup</span>`
+    + `<span><span class="sw pause" style="background:var(--g-crit)"></span>run pauses</span><span><span class="sw closed"></span>plant closed</span></div>`
+    + `<ol class="msteps"><li><b>A run pauses overnight.</b> Job B needs five hours and starts at 19:00. It stops when the shift ends and goes on at `
+    + `06:00. The machine stays taken in between, so no other job can slip in.</li>`
+    + `<li><b>A setup has to fit into the shift.</b> Machine 2 is free at 21:30, but its setup for job A takes an hour. It waits for the morning.</li>`
+    + `<li><b>Lateness counts in days.</b> Job B was due at Wednesday's deadline and is done two hours after it. The next deadline is `
+    + `Thursday's, so it is one day late. With weight 2 it adds 2 to the objective.</li></ol>`
+    + `<dl class="mrules">`
+    + rule("Machines", "A machine does one thing at a time and is taken from the start of a setup to the end of the run. Most operations can choose between machines of one work centre, which differ in speed.")
+    + rule("Calendars", "Every machine has its own working times. In most groups they are the same for the whole plant; other groups add downtimes, a bottleneck on three shifts, hours in which runs go on but nobody sets up, or machines that run on unattended.")
+    + rule("Setups", "The length depends on the product family before and after. A setup lies in one shift, except for operations that allow it to be split.")
+    + rule("Runs", "A run starts while somebody is there and pauses when the machine's working time ends. Some operations must not be interrupted: they wait until they fit in one piece.")
+    + rule("Route of a job", "The operations follow in a fixed order, and the whole order moves on together. A step can be followed by a waiting time: cooling or drying counts every minute, other waits only the plant's working hours.")
+    + rule("Suppliers", "An operation at a supplier takes no machine. It counts every hour or only working days, depending on the operation.")
+    + `</dl>`
+    + `<p class="lead"><b>The objective: weighted days late.</b> The plant has one deadline a day, when it opens. A job is late by the calendar days `
+    + `between the deadline it was due for and the first one it is ready for, times its weight (4, 2 or 1). The weekend counts: a job due at Friday's `
+    + `opening and finished on Friday evening is ready for Monday's, three days late. The due dates are tight on purpose, so many shops have `
+    + `no plan without a late job.</p>`
+    + `<p class="lead"><b>What is left out.</b> Workers and fixtures are not limited in these shops, and an operation is never split between machines.</p>`
+    + `<details class="mmore"><summary>How the two solvers see the shop</summary>`
+    + `<p class="lead"><b>Our GPU solver</b> works on the machine orders. It moves operations to other places and other machines, and works out the times of a `
+    + `plan step by step from the rules above. The moves are chosen with a quicker estimate, but every plan it keeps is valued by its exact times.</p>`
+    + `<p class="lead"><b>OptalCP</b> gets the same rules as a constraint model, with the start times as variables. An operation has one optional interval per `
+    + `machine it can run on, and exactly one is used. The intervals of a machine must not overlap. A setup is an interval of its own inside `
+    + `the shifts, with a length that depends on the operation in front of it. A run is an interval that contains as many working minutes as the `
+    + `operation needs, so it stretches over breaks. The days late are read from a step function of the job's end.</p>`
+    + `<p class="lead"><b>The check</b> uses neither of them: a separate program reads the shop's file and the times of a schedule, `
+    + `applies the rules again and computes the days late.</p></details></section>`;
 }
 const WEEKDAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const clock = t => `${WEEKDAY[Math.floor(t / 1440) % 7]} ${String(Math.floor(t % 1440 / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}, week ${Math.floor(t / 10080) + 1}`;
